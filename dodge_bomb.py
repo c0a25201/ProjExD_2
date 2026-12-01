@@ -114,6 +114,32 @@ def calc_orientation(
     return diff_x * scale, diff_y * scale
 
 
+def create_sub_bomb(
+    kk_rct: pg.Rect,
+) -> tuple[pg.Surface, pg.Rect, int, int]:
+    """
+    壁で跳ね返る追加の青い爆弾を、こうかとんから離れた位置に生成する
+    引数 kk_rct: こうかとんのRect（出現位置の距離判定用）
+    戻り値: タプル（爆弾Surface, 爆弾Rect, x方向速度, y方向速度）
+    """
+    sub_img = pg.Surface((30, 30))
+    pg.draw.circle(sub_img, (0, 100, 255), (15, 15), 15)  # 青い爆弾を描画
+    sub_img.set_colorkey((0, 0, 0))
+    sub_rct = sub_img.get_rect()
+    while True:  # こうかとんから距離250以上離れるまで座標を再抽選
+        sub_rct.centerx = random.randint(30, WIDTH - 30)
+        sub_rct.centery = random.randint(30, HEIGHT - 30)
+        dist = math.hypot(
+            sub_rct.centerx - kk_rct.centerx,
+            sub_rct.centery - kk_rct.centery,
+        )
+        if dist >= 250:
+            break
+    svx = random.choice([-6, 6])
+    svy = random.choice([-6, 6])
+    return sub_img, sub_rct, svx, svy
+
+
 def main():
     pg.display.set_caption("逃げろ！こうかとん")
     screen = pg.display.set_mode((WIDTH, HEIGHT))
@@ -127,6 +153,7 @@ def main():
     bb_rct.centerx = random.randint(0, WIDTH)
     bb_rct.centery = random.randint(0, HEIGHT)
     vx, vy = +5, +5  # 爆弾の基本移動速度
+    sub_bombs: list[tuple[pg.Surface, pg.Rect, int, int]] = []  # 追加爆弾リスト
     clock = pg.time.Clock()
     tmr = 0
 
@@ -134,7 +161,9 @@ def main():
         for event in pg.event.get():
             if event.type == pg.QUIT:
                 return
-        if kk_rct.colliderect(bb_rct):  # こうかとんと爆弾の衝突判定
+        if kk_rct.colliderect(bb_rct) or any(
+            kk_rct.colliderect(b[1]) for b in sub_bombs
+        ):  # こうかとんと全爆弾の衝突判定
             gameover(screen)
             return
         screen.blit(bg_img, [0, 0])
@@ -165,6 +194,19 @@ def main():
         if not tate:
             vy *= -1
         screen.blit(bb_img, bb_rct)
+
+        # 500フレーム(10秒)ごとに反射する青爆弾を追加（最大4個）
+        if tmr > 0 and tmr % 500 == 0 and len(sub_bombs) < 4:
+            sub_bombs.append(create_sub_bomb(kk_rct))
+        for i, (s_img, s_rct, svx, svy) in enumerate(sub_bombs):
+            s_rct.move_ip(svx, svy)
+            syoko, state = check_bound(s_rct)
+            if not syoko:
+                svx *= -1
+            if not state:
+                svy *= -1
+            sub_bombs[i] = (s_img, s_rct, svx, svy)
+            screen.blit(s_img, s_rct)
 
         pg.display.update()
         tmr += 1
