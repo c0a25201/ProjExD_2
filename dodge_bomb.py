@@ -6,6 +6,9 @@ import sys
 import pygame as pg
 
 WIDTH, HEIGHT = 1100, 650
+SAFE_DIST = 250
+MAX_SUB_BOMBS = 4
+SPAWN_INTERVAL = 500
 DELTA = {
     pg.K_UP: (0, -5),
     pg.K_DOWN: (0, +5),
@@ -30,13 +33,11 @@ def check_bound(rct: pg.Rect) -> tuple[bool, bool]:
     return yoko, tate
 
 
-def gameover(screen: pg.Surface) -> bool:
+def create_gameover_surface() -> pg.Surface:
     """
-    ゲームオーバー画面とリトライ/終了ボタンを表示し、選択結果を返す
-    引数 screen: 画面Surface
-    戻り値: リトライする場合はTrue、終了する場合はFalse
+    ゲームオーバー時の暗転背景・文字・泣いているこうかとんのSurfaceを生成する
+    戻り値: 描画済みのゲームオーバー用Surface
     """
-    bg_snapshot = screen.copy()  # 衝突瞬間の画面を保持
     bo_img = pg.Surface((WIDTH, HEIGHT))
     pg.draw.rect(bo_img, (0, 0, 0), pg.Rect(0, 0, WIDTH, HEIGHT))
     bo_img.set_alpha(200)  # 半透明に設定
@@ -47,15 +48,58 @@ def gameover(screen: pg.Surface) -> bool:
     bo_img.blit(txt, txt_rct)
 
     cry_img = pg.image.load("fig/8.png")  # 泣いているこうかとん画像
-    cry_rct_l = cry_img.get_rect(center=(WIDTH // 2 - 200, HEIGHT // 2 - 40))
-    cry_rct_r = cry_img.get_rect(center=(WIDTH // 2 + 200, HEIGHT // 2 - 40))
-    bo_img.blit(cry_img, cry_rct_l)
-    bo_img.blit(cry_img, cry_rct_r)
+    cry_rct_left = cry_img.get_rect(
+        center=(WIDTH // 2 - 200, HEIGHT // 2 - 40)
+    )
+    cry_rct_right = cry_img.get_rect(
+        center=(WIDTH // 2 + 200, HEIGHT // 2 - 40)
+    )
+    bo_img.blit(cry_img, cry_rct_left)
+    bo_img.blit(cry_img, cry_rct_right)
+    return bo_img
 
-    retry_rct = pg.Rect(0, 0, 220, 60)
-    retry_rct.center = (WIDTH // 2 - 130, HEIGHT // 2 + 80)
-    quit_rct = pg.Rect(0, 0, 220, 60)
-    quit_rct.center = (WIDTH // 2 + 130, HEIGHT // 2 + 80)
+
+def draw_button(
+    screen: pg.Surface,
+    rct: pg.Rect,
+    text: str,
+    font: pg.font.Font,
+    base_col: tuple[int, int, int],
+    hover_col: tuple[int, int, int],
+    mouse_pos: tuple[int, int],
+) -> None:
+    """
+    ホバー時の色変化を含めて角丸ボタンを1つ描画する
+    引数 screen: 描画先の画面Surface
+    引数 rct: ボタンのRect
+    引数 text: ボタンに表示する文字列
+    引数 font: ボタン文字用Font
+    引数 base_col: 通常時のRGB色
+    引数 hover_col: カーソルホバー時のRGB色
+    引数 mouse_pos: 現在のマウス座標
+    """
+    color = hover_col if rct.collidepoint(mouse_pos) else base_col
+    pg.draw.rect(screen, color, rct, border_radius=12)
+    txt_surf = font.render(text, True, (255, 255, 255))
+    screen.blit(txt_surf, txt_surf.get_rect(center=rct.center))
+
+
+def wait_retry_input(
+    screen: pg.Surface,
+    bg_snapshot: pg.Surface,
+    bo_img: pg.Surface,
+    retry_rct: pg.Rect,
+    quit_rct: pg.Rect,
+) -> bool:
+    """
+    ゲームオーバー画面を描画しながらリトライまたは終了の入力を待機する
+    引数 screen: 画面Surface
+    引数 bg_snapshot: 衝突瞬間の背景Surface
+    引数 bo_img: ゲームオーバー表示用Surface
+    引数 retry_rct: RETRYボタンのRect
+    引数 quit_rct: QUITボタンのRect
+    戻り値: リトライする場合はTrue、終了する場合はFalse
+    """
     font_btn = pg.font.Font(None, 45)
     clock = pg.time.Clock()
 
@@ -74,20 +118,45 @@ def gameover(screen: pg.Surface) -> bool:
 
         screen.blit(bg_snapshot, [0, 0])
         screen.blit(bo_img, [0, 0])
-
-        # カーソルが乗ったらボタンを明るくする
-        retry_col = (60, 200, 110) if retry_rct.collidepoint(mouse_pos) else (40, 160, 85)
-        quit_col = (150, 150, 150) if quit_rct.collidepoint(mouse_pos) else (100, 100, 100)
-        pg.draw.rect(screen, retry_col, retry_rct, border_radius=12)
-        pg.draw.rect(screen, quit_col, quit_rct, border_radius=12)
-
-        retry_txt = font_btn.render("RETRY (R)", True, (255, 255, 255))
-        quit_txt = font_btn.render("QUIT", True, (255, 255, 255))
-        screen.blit(retry_txt, retry_txt.get_rect(center=retry_rct.center))
-        screen.blit(quit_txt, quit_txt.get_rect(center=quit_rct.center))
-
+        draw_button(
+            screen,
+            retry_rct,
+            "RETRY (R)",
+            font_btn,
+            (40, 160, 85),
+            (60, 200, 110),
+            mouse_pos,
+        )
+        draw_button(
+            screen,
+            quit_rct,
+            "QUIT",
+            font_btn,
+            (100, 100, 100),
+            (150, 150, 150),
+            mouse_pos,
+        )
         pg.display.update()
         clock.tick(30)
+
+
+def gameover(screen: pg.Surface) -> bool:
+    """
+    ゲームオーバー画面とリトライ/終了ボタンを表示し、選択結果を返す
+    引数 screen: 画面Surface
+    戻り値: リトライする場合はTrue、終了する場合はFalse
+    """
+    bg_snapshot = screen.copy()  # 衝突瞬間の画面を保持
+    bo_img = create_gameover_surface()
+
+    retry_rct = pg.Rect(0, 0, 220, 60)
+    retry_rct.center = (WIDTH // 2 - 130, HEIGHT // 2 + 80)
+    quit_rct = pg.Rect(0, 0, 220, 60)
+    quit_rct.center = (WIDTH // 2 + 130, HEIGHT // 2 + 80)
+
+    return wait_retry_input(
+        screen, bg_snapshot, bo_img, retry_rct, quit_rct
+    )
 
 
 def init_bb_imgs() -> tuple[list[pg.Surface], list[int]]:
@@ -159,21 +228,44 @@ def create_sub_bomb(
     pg.draw.circle(sub_img, (0, 100, 255), (15, 15), 15)  # 青い爆弾を描画
     sub_img.set_colorkey((0, 0, 0))
     sub_rct = sub_img.get_rect()
-    while True:  # こうかとんから距離250以上離れるまで座標を再抽選
+    while True:  # こうかとんから一定距離以上離れるまで座標を再抽選
         sub_rct.centerx = random.randint(30, WIDTH - 30)
         sub_rct.centery = random.randint(30, HEIGHT - 30)
         dist = math.hypot(
             sub_rct.centerx - kk_rct.centerx,
             sub_rct.centery - kk_rct.centery,
         )
-        if dist >= 250:
+        if dist >= SAFE_DIST:
             break
     svx = random.choice([-6, 6])
     svy = random.choice([-6, 6])
     return sub_img, sub_rct, svx, svy
 
 
-def main():
+def update_sub_bombs(
+    screen: pg.Surface,
+    sub_bombs: list[tuple[pg.Surface, pg.Rect, int, int]],
+) -> None:
+    """
+    追加爆弾の移動・壁反射・画面描画を行う
+    引数 screen: 画面Surface
+    引数 sub_bombs: 追加爆弾タプルのリスト
+    """
+    for i, (s_img, s_rct, svx, svy) in enumerate(sub_bombs):
+        s_rct.move_ip(svx, svy)
+        syoko, state = check_bound(s_rct)
+        if not syoko:
+            svx *= -1
+        if not state:
+            svy *= -1
+        sub_bombs[i] = (s_img, s_rct, svx, svy)
+        screen.blit(s_img, s_rct)
+
+
+def main() -> None:
+    """
+    「逃げろ！こうかとん」のメインゲームループを実行する
+    """
     pg.display.set_caption("逃げろ！こうかとん")
     screen = pg.display.set_mode((WIDTH, HEIGHT))
     bg_img = pg.image.load("fig/pg_bg.jpg")
@@ -200,7 +292,7 @@ def main():
                 kk_rct.colliderect(b[1]) for b in sub_bombs
             ):  # こうかとんと全爆弾の衝突判定
                 if gameover(screen):
-                    break  # 内側ループを抜けて最初からリトライ
+                    break
                 return
             screen.blit(bg_img, [0, 0])
 
@@ -231,18 +323,13 @@ def main():
                 vy *= -1
             screen.blit(bb_img, bb_rct)
 
-            # 500フレーム(10秒)ごとに反射する青爆弾を追加（最大4個）
-            if tmr > 0 and tmr % 500 == 0 and len(sub_bombs) < 4:
+            if (
+                tmr > 0
+                and tmr % SPAWN_INTERVAL == 0
+                and len(sub_bombs) < MAX_SUB_BOMBS
+            ):
                 sub_bombs.append(create_sub_bomb(kk_rct))
-            for i, (s_img, s_rct, svx, svy) in enumerate(sub_bombs):
-                s_rct.move_ip(svx, svy)
-                syoko, state = check_bound(s_rct)
-                if not syoko:
-                    svx *= -1
-                if not state:
-                    svy *= -1
-                sub_bombs[i] = (s_img, s_rct, svx, svy)
-                screen.blit(s_img, s_rct)
+            update_sub_bombs(screen, sub_bombs)
 
             pg.display.update()
             tmr += 1
