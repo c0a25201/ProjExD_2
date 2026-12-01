@@ -2,7 +2,6 @@ import math
 import os
 import random
 import sys
-import time
 
 import pygame as pg
 
@@ -31,30 +30,64 @@ def check_bound(rct: pg.Rect) -> tuple[bool, bool]:
     return yoko, tate
 
 
-def gameover(screen: pg.Surface) -> None:
+def gameover(screen: pg.Surface) -> bool:
     """
-    ゲームオーバー時にブラックアウト画面、泣いているこうかとん、
-    「Game Over」の文字列を5秒間表示する
+    ゲームオーバー画面とリトライ/終了ボタンを表示し、選択結果を返す
     引数 screen: 画面Surface
+    戻り値: リトライする場合はTrue、終了する場合はFalse
     """
+    bg_snapshot = screen.copy()  # 衝突瞬間の画面を保持
     bo_img = pg.Surface((WIDTH, HEIGHT))
     pg.draw.rect(bo_img, (0, 0, 0), pg.Rect(0, 0, WIDTH, HEIGHT))
     bo_img.set_alpha(200)  # 半透明に設定
 
-    fonto = pg.font.Font(None, 80)
-    txt = fonto.render("Game Over", True, (255, 255, 255))
-    txt_rct = txt.get_rect(center=(WIDTH // 2, HEIGHT // 2))
+    font_go = pg.font.Font(None, 80)
+    txt = font_go.render("Game Over", True, (255, 255, 255))
+    txt_rct = txt.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 40))
     bo_img.blit(txt, txt_rct)
 
     cry_img = pg.image.load("fig/8.png")  # 泣いているこうかとん画像
-    cry_rct_l = cry_img.get_rect(center=(WIDTH // 2 - 200, HEIGHT // 2))
-    cry_rct_r = cry_img.get_rect(center=(WIDTH // 2 + 200, HEIGHT // 2))
+    cry_rct_l = cry_img.get_rect(center=(WIDTH // 2 - 200, HEIGHT // 2 - 40))
+    cry_rct_r = cry_img.get_rect(center=(WIDTH // 2 + 200, HEIGHT // 2 - 40))
     bo_img.blit(cry_img, cry_rct_l)
     bo_img.blit(cry_img, cry_rct_r)
 
-    screen.blit(bo_img, [0, 0])
-    pg.display.update()
-    time.sleep(5)
+    retry_rct = pg.Rect(0, 0, 220, 60)
+    retry_rct.center = (WIDTH // 2 - 130, HEIGHT // 2 + 80)
+    quit_rct = pg.Rect(0, 0, 220, 60)
+    quit_rct.center = (WIDTH // 2 + 130, HEIGHT // 2 + 80)
+    font_btn = pg.font.Font(None, 45)
+    clock = pg.time.Clock()
+
+    while True:
+        mouse_pos = pg.mouse.get_pos()
+        for event in pg.event.get():
+            if event.type == pg.QUIT:
+                return False
+            if event.type == pg.KEYDOWN and event.key == pg.K_r:
+                return True
+            if event.type == pg.MOUSEBUTTONDOWN and event.button == 1:
+                if retry_rct.collidepoint(mouse_pos):
+                    return True
+                if quit_rct.collidepoint(mouse_pos):
+                    return False
+
+        screen.blit(bg_snapshot, [0, 0])
+        screen.blit(bo_img, [0, 0])
+
+        # カーソルが乗ったらボタンを明るくする
+        retry_col = (60, 200, 110) if retry_rct.collidepoint(mouse_pos) else (40, 160, 85)
+        quit_col = (150, 150, 150) if quit_rct.collidepoint(mouse_pos) else (100, 100, 100)
+        pg.draw.rect(screen, retry_col, retry_rct, border_radius=12)
+        pg.draw.rect(screen, quit_col, quit_rct, border_radius=12)
+
+        retry_txt = font_btn.render("RETRY (R)", True, (255, 255, 255))
+        quit_txt = font_btn.render("QUIT", True, (255, 255, 255))
+        screen.blit(retry_txt, retry_txt.get_rect(center=retry_rct.center))
+        screen.blit(quit_txt, quit_txt.get_rect(center=quit_rct.center))
+
+        pg.display.update()
+        clock.tick(30)
 
 
 def init_bb_imgs() -> tuple[list[pg.Surface], list[int]]:
@@ -145,72 +178,75 @@ def main():
     screen = pg.display.set_mode((WIDTH, HEIGHT))
     bg_img = pg.image.load("fig/pg_bg.jpg")
     kk_imgs = get_kk_imgs()
-    kk_img = kk_imgs[(0, 0)]
-    kk_rct = kk_img.get_rect()
-    kk_rct.center = 300, 200
     bb_imgs, bb_accs = init_bb_imgs()
-    bb_rct = bb_imgs[0].get_rect()
-    bb_rct.centerx = random.randint(0, WIDTH)
-    bb_rct.centery = random.randint(0, HEIGHT)
-    vx, vy = +5, +5  # 爆弾の基本移動速度
-    sub_bombs: list[tuple[pg.Surface, pg.Rect, int, int]] = []  # 追加爆弾リスト
     clock = pg.time.Clock()
-    tmr = 0
 
-    while True:
-        for event in pg.event.get():
-            if event.type == pg.QUIT:
+    while True:  # リトライ用の外側ループ
+        kk_img = kk_imgs[(0, 0)]
+        kk_rct = kk_img.get_rect()
+        kk_rct.center = 300, 200
+        bb_rct = bb_imgs[0].get_rect()
+        bb_rct.centerx = random.randint(0, WIDTH)
+        bb_rct.centery = random.randint(0, HEIGHT)
+        vx, vy = +5, +5  # 爆弾の基本移動速度
+        sub_bombs: list[tuple[pg.Surface, pg.Rect, int, int]] = []
+        tmr = 0
+
+        while True:
+            for event in pg.event.get():
+                if event.type == pg.QUIT:
+                    return
+            if kk_rct.colliderect(bb_rct) or any(
+                kk_rct.colliderect(b[1]) for b in sub_bombs
+            ):  # こうかとんと全爆弾の衝突判定
+                if gameover(screen):
+                    break  # 内側ループを抜けて最初からリトライ
                 return
-        if kk_rct.colliderect(bb_rct) or any(
-            kk_rct.colliderect(b[1]) for b in sub_bombs
-        ):  # こうかとんと全爆弾の衝突判定
-            gameover(screen)
-            return
-        screen.blit(bg_img, [0, 0])
+            screen.blit(bg_img, [0, 0])
 
-        key_lst = pg.key.get_pressed()
-        sum_mv = [0, 0]
-        for key, mv in DELTA.items():
-            if key_lst[key]:
-                sum_mv[0] += mv[0]
-                sum_mv[1] += mv[1]
-        kk_rct.move_ip(sum_mv)
-        if check_bound(kk_rct) != (True, True):
-            kk_rct.move_ip(-sum_mv[0], -sum_mv[1])
-        kk_img = kk_imgs[tuple(sum_mv)]
-        screen.blit(kk_img, kk_rct)
+            key_lst = pg.key.get_pressed()
+            sum_mv = [0, 0]
+            for key, mv in DELTA.items():
+                if key_lst[key]:
+                    sum_mv[0] += mv[0]
+                    sum_mv[1] += mv[1]
+            kk_rct.move_ip(sum_mv)
+            if check_bound(kk_rct) != (True, True):
+                kk_rct.move_ip(-sum_mv[0], -sum_mv[1])
+            kk_img = kk_imgs[tuple(sum_mv)]
+            screen.blit(kk_img, kk_rct)
 
-        vx, vy = calc_orientation(bb_rct, kk_rct, (vx, vy))
-        idx = min(tmr // 500, 9)  # 時間経過に応じた段階インデックス
-        avx = vx * bb_accs[idx]
-        avy = vy * bb_accs[idx]
-        bb_img = bb_imgs[idx]
-        bb_rct.width = bb_img.get_rect().width
-        bb_rct.height = bb_img.get_rect().height
-        bb_rct.move_ip(avx, avy)
-        yoko, tate = check_bound(bb_rct)
-        if not yoko:
-            vx *= -1
-        if not tate:
-            vy *= -1
-        screen.blit(bb_img, bb_rct)
+            vx, vy = calc_orientation(bb_rct, kk_rct, (vx, vy))
+            idx = min(tmr // 500, 9)  # 時間経過に応じた段階インデックス
+            avx = vx * bb_accs[idx]
+            avy = vy * bb_accs[idx]
+            bb_img = bb_imgs[idx]
+            bb_rct.width = bb_img.get_rect().width
+            bb_rct.height = bb_img.get_rect().height
+            bb_rct.move_ip(avx, avy)
+            yoko, tate = check_bound(bb_rct)
+            if not yoko:
+                vx *= -1
+            if not tate:
+                vy *= -1
+            screen.blit(bb_img, bb_rct)
 
-        # 500フレーム(10秒)ごとに反射する青爆弾を追加（最大4個）
-        if tmr > 0 and tmr % 500 == 0 and len(sub_bombs) < 4:
-            sub_bombs.append(create_sub_bomb(kk_rct))
-        for i, (s_img, s_rct, svx, svy) in enumerate(sub_bombs):
-            s_rct.move_ip(svx, svy)
-            syoko, state = check_bound(s_rct)
-            if not syoko:
-                svx *= -1
-            if not state:
-                svy *= -1
-            sub_bombs[i] = (s_img, s_rct, svx, svy)
-            screen.blit(s_img, s_rct)
+            # 500フレーム(10秒)ごとに反射する青爆弾を追加（最大4個）
+            if tmr > 0 and tmr % 500 == 0 and len(sub_bombs) < 4:
+                sub_bombs.append(create_sub_bomb(kk_rct))
+            for i, (s_img, s_rct, svx, svy) in enumerate(sub_bombs):
+                s_rct.move_ip(svx, svy)
+                syoko, state = check_bound(s_rct)
+                if not syoko:
+                    svx *= -1
+                if not state:
+                    svy *= -1
+                sub_bombs[i] = (s_img, s_rct, svx, svy)
+                screen.blit(s_img, s_rct)
 
-        pg.display.update()
-        tmr += 1
-        clock.tick(50)
+            pg.display.update()
+            tmr += 1
+            clock.tick(50)
 
 
 if __name__ == "__main__":
