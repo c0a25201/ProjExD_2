@@ -50,6 +50,8 @@ def main():
         for event in pg.event.get():
             if event.type == pg.QUIT:
                 return
+            if kk_rct.colliderect(bb_rct):  # こうかとんと爆弾の衝突判定
+                return
         screen.blit(bg_img, [0, 0])
 
         key_lst = pg.key.get_pressed()
